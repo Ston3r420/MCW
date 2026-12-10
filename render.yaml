@@ -12,11 +12,19 @@ services:
         value: production
       - key: PORT
         value: 6974
-      # Set these manually in the Render dashboard:
-      # DATABASE_URL       — paste your Neon connection string
-      # SESSION_SECRET     — any long random string
-      # TWITCH_CLIENT_ID   — from dev.twitch.tv
-      # TWITCH_CLIENT_SECRET
-      # TWITCH_CALLBACK_URL — https://mcw-backend.onrender.com/auth/twitch/callback
-      # FRONTEND_URL        — https://your-project.vercel.app
-      # WATCHER_API_KEY     — any secret string
+      # Secrets are set manually in the Render dashboard (see backend/.env.render).
+      # sync: false means Render keeps the dashboard values on future syncs.
+      - key: DATABASE_URL
+        sync: false
+      - key: SESSION_SECRET
+        sync: false
+      - key: TWITCH_CLIENT_ID
+        sync: false
+      - key: TWITCH_CLIENT_SECRET
+        sync: false
+      - key: WATCHER_API_KEY
+        sync: false
+      - key: TWITCH_CALLBACK_URL
+        value: https://mcw-backend-mosq.onrender.com/auth/twitch/callback
+      - key: FRONTEND_URL
+        value: https://mcw-ogv0l1o0n-ston3r420s-projects.vercel.app/
