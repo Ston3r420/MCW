@@ -8,11 +8,11 @@ export default defineConfig({
     proxy: {
       // Proxy API calls to the backend during development
       '/api': {
-        target: 'http://localhost:3001',
+        target: 'http://localhost:6974',
         changeOrigin: true,
       },
       '/auth': {
-        target: 'http://localhost:3001',
+        target: 'http://localhost:6974',
         changeOrigin: true,
       },
     },

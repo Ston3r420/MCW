@@ -5,37 +5,39 @@ const chokidar = require('chokidar');
 const axios = require('axios');
 const crypto = require('crypto');
 
-// ─── Config ───────────────────────────────────────────────────────────────────
+// ---------------------------------------------------------------------------
+// Config
+// ---------------------------------------------------------------------------
 
-const API_URL = process.env.MCW_API_URL || 'http://localhost:3001';
+const API_URL = process.env.MCW_API_URL || 'http://localhost:6974';
 const API_KEY = process.env.MCW_API_KEY;
 const MOS_PATH = process.env.MOS_SESSIONS_PATH || path.join(
   process.env.LOCALAPPDATA || '',
-  'MarblesOnStream', 'Saved', 'SaveGames', 'Sessions'
+  'MarblesOnStream', 'Saved', 'SaveGames'
 );
 const DEBUG = process.env.DEBUG === 'true';
 
 if (!API_KEY) {
-  console.error('❌ MCW_API_KEY is not set in .env — watcher will not be able to authenticate.');
+  console.error('[ERROR] MCW_API_KEY is not set in .env - watcher will not be able to authenticate.');
   process.exit(1);
 }
 
 if (!fs.existsSync(MOS_PATH)) {
-  console.error(`❌ Marbles on Stream sessions folder not found: ${MOS_PATH}`);
+  console.error(`[ERROR] Marbles on Stream sessions folder not found: ${MOS_PATH}`);
   console.error('   Update MOS_SESSIONS_PATH in your .env file.');
   process.exit(1);
 }
 
-// ─── State ────────────────────────────────────────────────────────────────────
+// ---------------------------------------------------------------------------
+// State
+// ---------------------------------------------------------------------------
 
-// Track which files we've already processed (by hash) to avoid double-submission
+// Track which files/snapshots we have already processed to avoid double submission
 const processedHashes = new Set();
 
-// Current active session ID from the backend
-let currentSessionId = null;
-let currentSessionDate = null;
-
-// ─── API helpers ──────────────────────────────────────────────────────────────
+// ---------------------------------------------------------------------------
+// API helpers
+// ---------------------------------------------------------------------------
 
 const apiClient = axios.create({
   baseURL: API_URL,
@@ -62,25 +64,21 @@ async function submitRace(sessionId, raceNumber, results, finishedAt) {
   return res.data;
 }
 
-// ─── File parsing ─────────────────────────────────────────────────────────────
+async function getExistingRaceNumbers(sessionId) {
+  try {
+    const res = await apiClient.get(`/api/sessions/${sessionId}`);
+    return new Set((res.data.session?.races || []).map((r) => r.raceNumber));
+  } catch {
+    return new Set();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// File parsing
+// ---------------------------------------------------------------------------
 
 /**
- * Marbles on Stream saves session results as JSON files in the Sessions folder.
- * This parser handles the known file format. Adjust field names if MoS updates its schema.
- *
- * Expected structure (based on community research):
- * {
- *   "RaceResults": [
- *     {
- *       "RaceIndex": 0,
- *       "Timestamp": "...",
- *       "Participants": [
- *         { "PlayerName": "twitchlogin", "Placement": 1 },
- *         ...
- *       ]
- *     }
- *   ]
- * }
+ * Parse the original JSON race file format.
  */
 function parseMoSFile(filePath) {
   try {
@@ -88,7 +86,7 @@ function parseMoSFile(filePath) {
     const data = JSON.parse(raw);
 
     if (!data.RaceResults || !Array.isArray(data.RaceResults)) {
-      debug(`Skipping ${path.basename(filePath)} — no RaceResults array`);
+      debug(`Skipping ${path.basename(filePath)} - no RaceResults array`);
       return null;
     }
 
@@ -106,9 +104,130 @@ function parseMoSFile(filePath) {
       streamDate: races[0]?.finishedAt || new Date().toISOString(),
     };
   } catch (err) {
-    console.error(`❌ Failed to parse ${path.basename(filePath)}:`, err.message);
+    console.error(`[ERROR] Failed to parse ${path.basename(filePath)}:`, err.message);
     return null;
   }
+}
+
+/**
+ * Small CSV parser that handles quoted fields.
+ */
+function parseCsv(text) {
+  const rows = [];
+  let row = [];
+  let field = '';
+  let inQuotes = false;
+  const src = text.replace(/^\uFEFF/, '');
+
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i];
+
+    if (inQuotes) {
+      if (ch === '"') {
+        if (src[i + 1] === '"') {
+          field += '"';
+          i++;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        field += ch;
+      }
+      continue;
+    }
+
+    if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      row.push(field);
+      field = '';
+    } else if (ch === '\n') {
+      row.push(field);
+      rows.push(row);
+      row = [];
+      field = '';
+    } else if (ch !== '\r') {
+      field += ch;
+    }
+  }
+
+  if (field.length > 0 || row.length > 0) {
+    row.push(field);
+    rows.push(row);
+  }
+
+  const nonEmpty = rows.filter((r) => r.some((c) => c.trim() !== ''));
+  if (nonEmpty.length === 0) return [];
+
+  const [header, ...data] = nonEmpty;
+  return data.map((cols) =>
+    Object.fromEntries(header.map((h, i) => [h.trim(), (cols[i] || '').trim()]))
+  );
+}
+
+const CSV_SOURCES = [
+  { file: 'LastSeasonRace.csv', summary: 'LastSeasonRaceSummary.csv' },
+  { file: 'LastSeasonRoyale.csv', summary: 'LastSeasonRoyaleSummary.csv' },
+];
+
+/**
+ * Parse Marbles on Stream CSV snapshots into the same shape the backend expects.
+ */
+function parseCsvRaceFile(filePath) {
+  const filename = path.basename(filePath);
+  const source = CSV_SOURCES.find((s) => s.file === filename);
+  if (!source) return [];
+
+  let rows;
+  try {
+    rows = parseCsv(fs.readFileSync(filePath, 'utf-8'));
+  } catch (err) {
+    console.error(`[ERROR] Failed to read ${filename}:`, err.message);
+    return [];
+  }
+
+  const resultsBySnapshot = new Map();
+  for (const r of rows) {
+    const login = (r.Username || '').toLowerCase().trim();
+    const placement = parseInt(r.Position, 10);
+    if (!r.SnapshotId || !login || !Number.isFinite(placement) || placement < 1) continue;
+
+    if (!resultsBySnapshot.has(r.SnapshotId)) resultsBySnapshot.set(r.SnapshotId, []);
+    resultsBySnapshot.get(r.SnapshotId).push({ twitchLogin: login, placement });
+  }
+
+  if (resultsBySnapshot.size === 0) return [];
+
+  const summaryMap = {};
+  const summaryPath = path.join(MOS_PATH, source.summary);
+  if (fs.existsSync(summaryPath)) {
+    try {
+      for (const s of parseCsv(fs.readFileSync(summaryPath, 'utf-8'))) {
+        if (s.SnapshotId) summaryMap[s.SnapshotId] = s;
+      }
+    } catch (err) {
+      debug(`Could not read ${source.summary}: ${err.message}`);
+    }
+  }
+
+  const fallbackDate = new Date(fs.statSync(filePath).mtimeMs).toISOString();
+
+  return Array.from(resultsBySnapshot.entries()).map(([snapshotId, results]) => {
+    const meta = summaryMap[snapshotId] || {};
+    const finishedAt = meta.GeneratedAtUtc || fallbackDate;
+    const mode = meta.GameMode || filename.replace(/\.csv$/i, '');
+
+    return {
+      dedupeKey: `mos-${snapshotId}`,
+      streamDate: finishedAt,
+      label: `${mode}${meta.MapName ? ' - ' + meta.MapName : ''}`,
+      races: [{
+        raceNumber: 1,
+        finishedAt,
+        results,
+      }],
+    };
+  });
 }
 
 function hashFile(filePath) {
@@ -116,115 +235,115 @@ function hashFile(filePath) {
   return crypto.createHash('sha256').update(content).digest('hex');
 }
 
-// ─── Processing ───────────────────────────────────────────────────────────────
+// ---------------------------------------------------------------------------
+// Processing
+// ---------------------------------------------------------------------------
 
 async function processFile(filePath) {
   const filename = path.basename(filePath);
+  let entries = [];
 
-  // Only process JSON files
-  if (!filename.endsWith('.json')) return;
+  if (filename.endsWith('.json')) {
+    const hash = hashFile(filePath);
+    if (processedHashes.has(hash)) {
+      debug(`Already processed: ${filename}`);
+      return;
+    }
 
-  const hash = hashFile(filePath);
-  if (processedHashes.has(hash)) {
-    debug(`Already processed: ${filename}`);
-    return;
-  }
-
-  console.log(`📄 Processing: ${filename}`);
-
-  const parsed = parseMoSFile(filePath);
-  if (!parsed || parsed.races.length === 0) {
-    console.log(`   ⚠️  No valid races found in ${filename}`);
-    processedHashes.add(hash); // mark so we don't retry
-    return;
-  }
-
-  try {
-    // Create or reuse a session for this file
-    const session = await createSession(
-      parsed.streamDate,
-      `Session from ${filename}`,
-      hash
-    );
-
-    if (session.duplicate) {
-      console.log(`   ♻️  Duplicate session — already processed`);
+    const parsed = parseMoSFile(filePath);
+    if (!parsed || parsed.races.length === 0) {
+      debug(`No valid races found in ${filename}`);
       processedHashes.add(hash);
       return;
     }
 
-    console.log(`   ✓ Session created: ${session.id}`);
-
-    // Submit each race
-    let submitted = 0;
-    for (const race of parsed.races) {
-      if (race.results.length === 0) continue;
-
-      const result = await submitRace(
-        session.id,
-        race.raceNumber,
-        race.results,
-        race.finishedAt
-      );
-
-      console.log(
-        `   ✓ Race ${race.raceNumber}: ${result.processedResults} marbles ` +
-        `(${result.skipped} skipped)`
-      );
-      submitted++;
+    entries = [{
+      dedupeKey: hash,
+      streamDate: parsed.streamDate,
+      label: `Session from ${filename}`,
+      races: parsed.races,
+    }];
+  } else if (filename.endsWith('.csv')) {
+    entries = parseCsvRaceFile(filePath).filter((e) => !processedHashes.has(e.dedupeKey));
+    if (entries.length === 0) {
+      debug(`No new snapshots in ${filename}`);
+      return;
     }
+  } else {
+    return;
+  }
 
-    console.log(`   ✅ Done — ${submitted} races submitted from ${filename}`);
-    processedHashes.add(hash);
+  console.log(`[INFO] Processing: ${filename}`);
 
-  } catch (err) {
-    if (err.response) {
-      console.error(`   ❌ API error (${err.response.status}):`, err.response.data);
-    } else {
-      console.error(`   ❌ Network error:`, err.message);
+  for (const entry of entries) {
+    try {
+      const session = await createSession(entry.streamDate, entry.label, entry.dedupeKey);
+
+      if (session.duplicate) {
+        debug(`Session already exists - checking its races`);
+      } else {
+        console.log(`   [OK] Session created: ${session.id}`);
+      }
+
+      // Avoid re-submitting races if we retry after a network hiccup
+      const existingRaces = await getExistingRaceNumbers(session.id);
+
+      let submitted = 0;
+      for (const race of entry.races) {
+        if (race.results.length === 0) continue;
+        if (existingRaces.has(race.raceNumber)) {
+          debug(`Race ${race.raceNumber} already submitted`);
+          continue;
+        }
+
+        const result = await submitRace(
+          session.id,
+          race.raceNumber,
+          race.results,
+          race.finishedAt
+        );
+
+        console.log(
+          `   [OK] Race ${race.raceNumber}: ${result.processedResults} marbles ` +
+          `(${result.skipped} skipped)`
+        );
+        submitted++;
+      }
+
+      console.log(`   [OK] Done - ${submitted} races submitted from ${filename}`);
+      processedHashes.add(entry.dedupeKey);
+    } catch (err) {
+      if (err.response) {
+        console.error(`   [ERROR] API error (${err.response.status}):`, err.response.data);
+      } else {
+        console.error(`   [ERROR] Network error:`, err.message);
+      }
+      // Do not mark as processed - retry on next file change
     }
-    // Don't mark as processed — retry on next poll
   }
 }
 
-// ─── Watch ────────────────────────────────────────────────────────────────────
-
-async function scanExistingFiles() {
-  const files = fs.readdirSync(MOS_PATH)
-    .filter((f) => f.endsWith('.json'))
-    .map((f) => path.join(MOS_PATH, f));
-
-  // Sort by modified time — process oldest first
-  files.sort((a, b) => fs.statSync(a).mtimeMs - fs.statSync(b).mtimeMs);
-
-  for (const file of files) {
-    await processFile(file);
-  }
-}
+// ---------------------------------------------------------------------------
+// Watch
+// ---------------------------------------------------------------------------
 
 function startWatcher() {
-  console.log(`👁️  Watching: ${MOS_PATH}`);
-  console.log(`🔗 Backend: ${API_URL}`);
-  console.log('─'.repeat(50));
+  console.log(`[INFO] Watching: ${MOS_PATH}`);
+  console.log(`[INFO] Backend: ${API_URL}`);
+  console.log('='.repeat(50));
 
-  const watcher = chokidar.watch(path.join(MOS_PATH, '*.json'), {
+  const watcher = chokidar.watch(path.join(MOS_PATH, '*.{json,csv}'), {
     persistent: true,
-    ignoreInitial: false, // process existing files on startup
+    ignoreInitial: false,
     awaitWriteFinish: {
-      stabilityThreshold: 2000, // wait 2s after last write before processing
+      stabilityThreshold: 2000,
       pollInterval: 500,
     },
   });
 
   watcher
     .on('add', (filePath) => processFile(filePath))
-    .on('change', (filePath) => {
-      // Re-check changed files (MoS may update the same file during a session)
-      const hash = hashFile(filePath);
-      if (!processedHashes.has(hash)) {
-        processFile(filePath);
-      }
-    })
+    .on('change', (filePath) => processFile(filePath))
     .on('error', (err) => console.error('Watcher error:', err));
 
   console.log('MCW Watcher is running. Press Ctrl+C to stop.');
@@ -234,21 +353,25 @@ function debug(msg) {
   if (DEBUG) console.log(`[DEBUG] ${msg}`);
 }
 
-// ─── Keepalive ping — prevents Render free tier from sleeping ────────────────
+// ---------------------------------------------------------------------------
+// Keepalive ping - prevents Render free tier from sleeping
+// ---------------------------------------------------------------------------
 
 function startKeepalive() {
-  const PING_INTERVAL = 10 * 60 * 1000; // every 10 minutes
+  const PING_INTERVAL = 10 * 60 * 1000;
   setInterval(async () => {
     try {
       await apiClient.get('/health');
       debug('Keepalive ping sent');
     } catch {
-      debug('Keepalive ping failed — backend may be down');
+      debug('Keepalive ping failed - backend may be down');
     }
   }, PING_INTERVAL);
 }
 
-// ─── Entry point ──────────────────────────────────────────────────────────────
+// ---------------------------------------------------------------------------
+// Entry point
+// ---------------------------------------------------------------------------
 
 startWatcher();
 startKeepalive();

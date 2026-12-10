@@ -1,8 +1,8 @@
-# MCW — Marbles Championship Wrestling
+﻿# MCW â€” Marbles Championship Wrestling
 
 > Where every roll counts.
 
-Track your marble's wrestling career — automatically generated from live Marbles on Stream race results.
+Track your marble's wrestling career â€” automatically generated from live Marbles on Stream race results.
 
 ---
 
@@ -10,9 +10,9 @@ Track your marble's wrestling career — automatically generated from live Marbl
 
 ```
 MCW/
-├── backend/     Express API + Prisma + Twitch OAuth
-├── frontend/    React + Vite website
-└── watcher/     PC-side script that reads MoS save files
+â”œâ”€â”€ backend/     Express API + Prisma + Twitch OAuth
+â”œâ”€â”€ frontend/    React + Vite website
+â””â”€â”€ watcher/     PC-side script that reads MoS save files
 ```
 
 ---
@@ -25,13 +25,13 @@ MCW/
 cd backend
 npm install
 cp .env.example .env
-# Edit .env — add your Twitch Client ID/Secret and set WATCHER_API_KEY
+# Edit .env â€” add your Twitch Client ID/Secret and set WATCHER_API_KEY
 npx prisma migrate dev --name init
 npm run db:seed
 npm run dev
 ```
 
-Backend runs on http://localhost:3001
+Backend runs on http://localhost:6974
 
 ### 2. Frontend
 
@@ -49,7 +49,7 @@ Frontend runs on http://localhost:5173
 cd watcher
 npm install
 cp .env.example .env
-# Edit .env — set MCW_API_KEY (must match backend WATCHER_API_KEY) and MOS_SESSIONS_PATH
+# Edit .env â€” set MCW_API_KEY (must match backend WATCHER_API_KEY) and MOS_SESSIONS_PATH
 node watcher.js
 ```
 
@@ -59,7 +59,7 @@ node watcher.js
 
 1. Go to https://dev.twitch.tv/console
 2. Create a new Application
-3. Set OAuth Redirect URL to: `http://localhost:3001/auth/twitch/callback`
+3. Set OAuth Redirect URL to: `http://localhost:6974/auth/twitch/callback`
 4. Copy Client ID and generate a Client Secret
 5. Paste both into `backend/.env`
 
@@ -73,7 +73,7 @@ After logging in once via Twitch, run this in the backend folder to grant yourse
 # Find your viewer ID via Prisma Studio
 npm run db:studio
 
-# Or via the API — POST /api/admin/viewers/:yourViewerId/make-admin
+# Or via the API â€” POST /api/admin/viewers/:yourViewerId/make-admin
 # (requires you to manually set isAdmin: true in the DB for the first admin)
 ```
 
@@ -88,9 +88,10 @@ npx prisma studio
 
 ## Build Phases
 
-- [x] **Phase 1** — Backend + DB + Twitch OAuth + Watcher + Race storage
-- [x] **Phase 2** — Wrestling engine (win/loss, streaks, rivalries, championship logic)
-- [ ] **Phase 3** — Full site pages (leaderboard ✓, profiles ✓, event recaps)
-- [ ] **Phase 4** — Character creator (modular art assets)
-- [ ] **Phase 5** — Admin panel UI
-- [ ] **Phase 6** — Factions, promos, 24/7 title, OBS overlay
+- [x] **Phase 1** â€” Backend + DB + Twitch OAuth + Watcher + Race storage
+- [x] **Phase 2** â€” Wrestling engine (win/loss, streaks, rivalries, championship logic)
+- [ ] **Phase 3** â€” Full site pages (leaderboard âœ“, profiles âœ“, event recaps)
+- [ ] **Phase 4** â€” Character creator (modular art assets)
+- [ ] **Phase 5** â€” Admin panel UI
+- [ ] **Phase 6** â€” Factions, promos, 24/7 title, OBS overlay
+

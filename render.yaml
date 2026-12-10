@@ -11,7 +11,7 @@ services:
       - key: NODE_ENV
         value: production
       - key: PORT
-        value: 3001
+        value: 6974
       # Set these manually in the Render dashboard:
       # DATABASE_URL       — paste your Neon connection string
       # SESSION_SECRET     — any long random string
