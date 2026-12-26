@@ -4,6 +4,7 @@ const path = require('path');
 const chokidar = require('chokidar');
 const axios = require('axios');
 const crypto = require('crypto');
+const { startMoSApiPoller } = require('./mos-api');
 
 // ---------------------------------------------------------------------------
 // Config
@@ -16,6 +17,8 @@ const MOS_PATH = process.env.MOS_SESSIONS_PATH || path.join(
   'MarblesOnStream', 'Saved', 'SaveGames'
 );
 const DEBUG = process.env.DEBUG === 'true';
+const MOS_API_URL = process.env.MOS_API_URL;
+const MOS_API_TOKEN = process.env.MOS_API_TOKEN;
 
 if (!API_KEY) {
   console.error('[ERROR] MCW_API_KEY is not set in .env - watcher will not be able to authenticate.');
@@ -375,3 +378,10 @@ function startKeepalive() {
 
 startWatcher();
 startKeepalive();
+
+startMoSApiPoller({
+  baseUrl: MOS_API_URL,
+  token: MOS_API_TOKEN,
+  pollMs: parseInt(process.env.MOS_API_POLL_MS, 10) || 2000,
+  debug,
+});
